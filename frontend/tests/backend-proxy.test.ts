@@ -62,7 +62,7 @@ test("backend bridge keeps credentials private and forwards uploads and streamed
   }
 });
 
-test("backend bridge buffers json and compresses large responses", async () => {
+test("backend bridge leaves transport encoding of large JSON responses to Next.js", async () => {
   const originalFetch = globalThis.fetch;
   const previousToken = process.env.LEARNLOOP_API_TOKEN;
   process.env.LEARNLOOP_API_TOKEN = "test-private-token";
@@ -71,10 +71,9 @@ test("backend bridge buffers json and compresses large responses", async () => {
   try {
     const response = await GET(new NextRequest("http://127.0.0.1:3100/api/backend/courses/course-1/materials", { headers: { "Accept-Encoding": "gzip" } }), { params: Promise.resolve({ path: ["courses", "course-1", "materials"] }) });
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get("Content-Encoding"), "gzip");
+    assert.equal(response.headers.get("Content-Encoding"), null);
     assert.equal(response.headers.get("Content-Length"), String((await response.clone().arrayBuffer()).byteLength));
-    const { gunzipSync } = await import("node:zlib");
-    assert.equal(gunzipSync(Buffer.from(await response.arrayBuffer())).toString(), payload);
+    assert.equal(await response.text(), payload);
   } finally {
     globalThis.fetch = originalFetch;
     if (previousToken === undefined) delete process.env.LEARNLOOP_API_TOKEN; else process.env.LEARNLOOP_API_TOKEN = previousToken;

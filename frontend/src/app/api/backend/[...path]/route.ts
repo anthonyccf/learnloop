@@ -1,4 +1,3 @@
-import { gzipSync } from "node:zlib";
 import { NextRequest } from "next/server";
 
 // Only expose the local single-owner API's public projections.
@@ -53,11 +52,6 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       return new Response(response.body, { status: response.status, headers: { ...shared, "X-Accel-Buffering": "no" } });
     }
     const payload = Buffer.from(await response.arrayBuffer());
-    const acceptsGzip = /\bgzip\b/.test(request.headers.get("accept-encoding") || "");
-    if (acceptsGzip && type.includes("json") && payload.byteLength >= 1024) {
-      const packed = gzipSync(payload);
-      return new Response(packed, { status: response.status, headers: { ...shared, "Content-Encoding": "gzip", "Content-Length": String(packed.byteLength), Vary: "Accept-Encoding" } });
-    }
     return new Response(payload, { status: response.status, headers: { ...shared, "Content-Length": String(payload.byteLength) } });
   } catch {
     return Response.json({ detail: "Cannot reach the learning server. Check that the backend is running, then retry." }, { status: 502 });
