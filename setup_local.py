@@ -17,10 +17,9 @@ PYTHON = BACKEND / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/
 def prepare_database():
     # This stage runs inside the installed environment so it reads the same settings as the API.
     sys.path.insert(0, str(BACKEND))
-    from alembic import command
-    from alembic.config import Config
     from sqlalchemy.engine import make_url
     from learnloop.core.config import get_settings
+    from learnloop.persistence.database import Base, make_engine
 
     os.chdir(BACKEND)
     settings = get_settings()
@@ -28,7 +27,7 @@ def prepare_database():
         raise SystemExit("The assignment launcher requires a SQLite DATABASE_URL.")
     db = Path(make_url(settings.database_url.get_secret_value()).database)
     db.parent.mkdir(parents=True, exist_ok=True)
-    if settings.assignment_demo and not db.exists():
+    if not db.exists():
         # Publish the complete seed only if the destination is still absent.
         with tempfile.NamedTemporaryFile(dir=db.parent, delete=False) as tmp:
             staged = Path(tmp.name)
@@ -40,7 +39,11 @@ def prepare_database():
                 pass
         finally:
             staged.unlink()
-    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine(settings.database_url.get_secret_value())
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        engine.dispose()
 
 
 def install():

@@ -110,7 +110,7 @@ export function TutorLearning({ learner = false }: { learner?: boolean }) {
       activeMemory.current = nextId; requestSequence.current++;
       setMemoryId(nextId);
       setMemory(null); setRequest(""); setChoice(""); hydrated.current = "";
-    }).catch(cause => { if (active) setError((cause as Error).message === "Not Found" ? "The running backend does not support Tutor workbench yet. Apply the database migration and restart the API and worker." : (cause as Error).message); });
+    }).catch(cause => { if (active) setError((cause as Error).message === "Not Found" ? "The running backend does not support Tutor workbench. Check that the LearnLoop API is running and restart the app." : (cause as Error).message); });
     return () => { active = false; };
   }, [ws.courseId]);
 

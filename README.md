@@ -1,50 +1,68 @@
 # LearnLoop
 
-LearnLoop turns course notes into lessons and practice questions. The Expert prepares source-linked material, the Tutor selects an activity, and the Assessing agent records feedback and evidence of learning.
+LearnLoop is a course-grounded learning application. The Expert agent prepares lessons and questions from course materials, the Tutor selects learning activities, and the Assessing agent provides feedback and records evidence of understanding.
 
-This course submission includes the Next.js learner interface and workbench, the FastAPI backend and job worker, and a populated SQLite database. The **Gradient Descent Lab** sample has a source document, a published lesson, a worked example, a flashcard, two multiple-choice questions and a saved session ready to use.
+This submission includes the Next.js frontend, FastAPI backend, background worker, and a populated SQLite database. The database contains four courses and five uploaded documents from the original workspace. **Large Language Model**, **LLM2**, and **LLM3** have published concepts and lessons. **Malware** is an empty course. Previous learner responses, sessions, run histories, and model-call records have been cleared from the included database.
 
-## Run locally
+## Prerequisites
 
-Install **Python 3.12** and **Node.js 20.9 or later** with npm. From the repository root, run the following commands. First-time setup needs internet access to install dependencies and build the frontend.
+To install and browse the included courses, you need:
+
+- **Python 3.12**, available as `python` or `python3.12`.
+- **Node.js 20.9 or later**, including npm.
+- An internet connection for the first setup, which installs dependencies and builds the frontend.
+
+SQLite and its vector extension are installed with the Python dependencies. No separate database server is needed. The application uses ports **3110** for the frontend and **8110** for the API.
+
+AI-powered preparation, tutoring, assessments, and pseudo-student evaluations also require:
+
+- **Ollama**, running locally or on a reachable server, with the `bge-m3` embedding model. For local Ollama, run `ollama pull bge-m3`.
+- An **OpenRouter API key** and access to a model that supports the structured responses used by the agents. OpenRouter calls can incur charges.
+
+## Setup and start
+
+From the repository root, run:
 
 ```shell
 python setup_local.py
 python run.py
 ```
 
-Open [LearnLoop](http://127.0.0.1:3110/learn). Keep the terminal open while using the app. Ctrl+C stops the frontend, API and worker. On a system where Python 3.12 is named `python3.12`, use that command in both steps.
+If Python 3.12 is available as `python3.12`, use that command in both steps.
 
-## Try the sample
+Setup installs dependencies, creates `backend/.env` with a local API token, copies `database/sample.sqlite3` to `backend/data/learnloop.db` when the target does not exist, and builds the frontend. It preserves existing configuration and databases.
 
-1. Open **Learn** and use **Sample session** in **Gradient Descent Lab**. Read *Gradient descent, one small step*. Open the lesson's source to inspect the original note.
-2. Select **Continue**. The worker assigns a practice question. Choose an answer and select **Submit answer**.
-3. Read the rubric feedback and refresh the page. The answer, assessment and session history persist in SQLite. Use **+ New session** for a fresh attempt.
+Open [LearnLoop](http://127.0.0.1:3110/learn). Keep the terminal open while using the application. Press Ctrl+C to stop the frontend, API, and worker.
 
-Assignment mode uses the authored question bank and scores each choice against its stored rubric. Activity selection follows the Tutor's eligibility rules, the sample chat returns a lesson reminder, and passage search matches words in the notes. These steps run locally without an API key.
+The included course materials can be browsed before connecting the AI services. On **Learn**, choose a course and create a learning session to open a published lesson. The **Materials** page shows the uploaded documents. Configure the AI services below before starting model-dependent activities.
 
-## Project layout
+## Configure AI services
+
+1. Stop LearnLoop and open `backend/.env`.
+2. Leave `ASSIGNMENT_DEMO=false`. Enter your `OPENROUTER_API_KEY` and choose an `OPENROUTER_MODEL` that your account can access.
+3. Start Ollama and ensure `bge-m3` is installed. Set `OLLAMA_BASE_URL` if Ollama runs on another host. The default is `http://localhost:11434`.
+4. Run `python run.py` again.
+
+To prepare new material, create a course in **Materials** and upload a short UTF-8 text file or a PDF containing selectable text. The worker prepares the course using Ollama embeddings and OpenRouter model calls.
+
+The Agent Workbench includes **Pseudo-student tests** for evaluating agent behavior with simulated learners. These use the configured live model services and prepared course materials. The separate research evaluation bundles and historical experiment outputs are outside this submission.
+
+## Database and project structure
 
 | Path | Purpose |
 | --- | --- |
-| `frontend/src/app`, `frontend/src/components` | Learner pages, workbench and server-side API proxy |
-| `backend/learnloop/agents` | Expert, Tutoring and Assessing implementations |
-| `backend/learnloop/api`, `backend/learnloop/runtime` | FastAPI routes, job dispatch and durable worker |
-| `backend/learnloop/services/assignment.py` | Local sample responses and rubric scoring |
-| `backend/migrations` | Versioned SQLite schema |
-| `database/sample.sqlite3` | Committed starter database, including the authored questions |
-| `backend/data/learnloop.db` | Writable copy created by setup, excluded from Git |
+| `frontend/src/app` and `frontend/src/components` | Learner pages, workbench, and API proxy |
+| `backend/learnloop/agents` | Expert, Tutoring, and Assessing agents |
+| `backend/learnloop/api` and `backend/learnloop/runtime` | API routes, job dispatch, and worker |
+| `backend/learnloop/evaluation` | Evaluation and pseudo-student simulation code |
+| `backend/learnloop/persistence/database.py` | Database models |
+| `database/sample.sqlite3` | Included course database and source documents |
+| `backend/data/learnloop.db` | Writable local database, excluded from Git |
 
-Setup generates a local token in `backend/.env`. The launcher passes it to the frontend server automatically. Setup preserves existing configuration and progress. To start another fresh demo, set `DATABASE_URL` to a new SQLite filename in the same data directory and rerun setup.
+Setup creates missing tables from the application models. Existing databases need a separate upgrade if the schema changes. To create a fresh copy of the included courses, set `DATABASE_URL` in `backend/.env` to a new SQLite filename and rerun setup. Setup does not overwrite an existing database.
 
-## Live model workflows
+## Check the application
 
-To prepare new uploads or use generative tutoring and assessment, stop LearnLoop and edit `backend/.env`. Set `ASSIGNMENT_DEMO=false`, set `DATABASE_URL=sqlite:///data/live.db` for a fresh live workspace, and supply an `OPENROUTER_API_KEY` and an `OPENROUTER_MODEL` your account can use. Start Ollama at the configured `OLLAMA_BASE_URL` and install the embedding model with `ollama pull bge-m3`.
+While the launcher is running, open [API liveness](http://127.0.0.1:8110/health/live). It should report `status: ok`. The [API documentation](http://127.0.0.1:8110/docs) provides an authenticated readiness check. Select **Authorize** and enter the `API_TOKEN` from `backend/.env`.
 
-Run setup and the launcher again. In **Materials**, create a course and upload a short text file or text-based PDF. The worker prepares the course with Ollama embeddings and OpenRouter model calls. OpenRouter usage can incur charges. The separate research evaluation bundles and historical experiment outputs are outside this submission.
-
-## Verification
-
-While LearnLoop is running, [API liveness](http://127.0.0.1:8110/health/live) should return `{"status":"ok","service":"learnloop-api"}`. The [API documentation](http://127.0.0.1:8110/docs) includes the authenticated readiness check. Use the generated backend token with Swagger's **Authorize** button.
-
-After setup, run `npm test` from `frontend` for the frontend suite. From `backend`, run `.venv\Scripts\python -m pytest -q` on Windows or `.venv/bin/python -m pytest -q` on macOS/Linux. The backend smoke tests use temporary copies of the starter database and exercise both correct and incorrect answers.
+If a port is in use, stop the process using port 3110 or 8110 and start LearnLoop again. Restart the launcher after changing `backend/.env`.
