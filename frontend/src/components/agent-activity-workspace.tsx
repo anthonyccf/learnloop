@@ -89,17 +89,11 @@ export function AgentActivityWorkspace() {
     if (selectedId && window.matchMedia("(max-width: 850px)").matches) requestAnimationFrame(() => detailPanel.current?.scrollIntoView({ block: "start" }));
   }, [selectedId]);
   useEffect(() => {
-    if (!id || !courseId) return;
+    if (!id) return;
     let active = true;
     const update = () => api<AgentRun>(`agent-activity/runs/${id}`).then(value => {
       if (!active) return;
-      if (value.courseId !== courseId) {
-        setSelectedId("");
-        setSnapshot(null);
-        setError("");
-        syncUrl({ run: null });
-        return;
-      }
+      if (value.courseId !== courseId) { setError("This activity belongs to another course."); return; }
       setSnapshot(value); setError("");
     }).catch(e => { if (active) setError(e.message); });
     void update();

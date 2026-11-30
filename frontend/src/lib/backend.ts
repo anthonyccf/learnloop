@@ -71,6 +71,25 @@ export function uploadCourseFile(courseId: string, file: File) {
   return api<{ documentId: string; duplicate: boolean }>(`courses/${encodeURIComponent(courseId)}/documents`, form);
 }
 
+// Keep receipts for this selection so retrying after a partial upload or queue failure
+// still includes files that were newly added on the first attempt.
+export async function prepareUploadedBatch(courseId: string, files: File[], receipts: Map<File, Awaited<ReturnType<typeof uploadCourseFile>>>) {
+  for (const file of files) {
+    if (!/\.(pdf|txt)$/i.test(file.name) || file.size === 0 || file.size > 20 * 1024 * 1024)
+      throw new Error(`${file.name}: choose a non-empty PDF or text file up to 20 MiB.`);
+  }
+  const documentIds = new Set<string>();
+  for (const file of files) {
+    const receipt = receipts.get(file) ?? await uploadCourseFile(courseId, file);
+    receipts.set(file, receipt);
+    if (!receipt.duplicate) documentIds.add(receipt.documentId);
+  }
+  if (documentIds.size) {
+    await api(`courses/${encodeURIComponent(courseId)}/hierarchy-runs`, { documentIds: [...documentIds], parentRunId: null });
+  }
+  return documentIds.size;
+}
+
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const form = body instanceof FormData;
   const response = await fetch(`/api/backend/${path}`, {

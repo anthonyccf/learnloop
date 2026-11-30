@@ -787,3 +787,9 @@
 .expert-preview-choices li { margin: 5px 0; }
 .expert-preview-choices .expert-preview-correct { margin-left: 8px; color: #18764b; font-size: 10px; font-weight: 700; }
 .expert-relationship-dialog:has(.expert-learning-preview) { overflow-y: auto; }
+
+.tutor-live-activity { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0; padding: 12px 14px; border: 1px solid #d1e0f5; border-radius: 8px; background: #f4f8ff; color: #243c5b; font-size: 13px; }
+.tutor-live-activity .expert-spinner { flex: 0 0 11px; margin-top: 3px; }
+.tutor-live-activity strong { display: block; }
+.tutor-live-activity p { margin: 4px 0 0; line-height: 1.45; }
+.tutor-map-filter { margin-top: 18px; }

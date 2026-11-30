@@ -206,9 +206,21 @@ def build_router(context):
                 end_time = datetime.fromisoformat(end) if end else now()
                 load_duration = max(0, int((end_time - datetime.fromisoformat(started)).total_seconds() * 1000))
             load_usage = usage_summary(load_run.input.get("_usage_calls"))
-        def public_graph(source):
+        def public_graph(source, source_release):
+            chunks = source_release.payload.get("chunks", {}) if source_release else {}
+            owners = {}
+            for document in source_release.payload.get("documents", []) if source_release else []:
+                for concept in document.get("graph", {}).get("concepts", []):
+                    owners.setdefault(concept["id"], set()).add(document["id"])
+            def material_ids(concept):
+                ids = set(owners.get(concept["id"], ()))
+                source_ids = set(concept.get("sourceChunkIds", [])) | {
+                    source.get("chunkId") for source in concept.get("sources", [])
+                }
+                ids.update(chunks[id]["document_id"] for id in source_ids if id in chunks and chunks[id].get("document_id"))
+                return sorted(ids)
             return {
-                "concepts": [{"id": c["id"], "title": c["title"], "targetDifficulty": target_difficulty(c)} for c in source["concepts"]],
+                "concepts": [{"id": c["id"], "title": c["title"], "targetDifficulty": target_difficulty(c), "materialIds": material_ids(c)} for c in source["concepts"]],
                 "topics": [{"id": t["id"], "title": t["title"], "summary": t.get("summary", ""), "parentId": t.get("parentId"), "conceptIds": t["conceptIds"]} for t in source.get("topics", [])],
                 "prerequisites": [{"prerequisite": e["prerequisite"], "dependent": e["dependent"]} for e in source.get("prerequisites", [])],
                 "related": [{"first": e["first"], "second": e["second"]} for e in source.get("related", [])],
@@ -222,8 +234,9 @@ def build_router(context):
             "version": state.version, "evidence": state.evidence,
             # Use the same release as the active session, and the same effective
             # evidence policy as the learner's memory (including review dates).
-            "graph": public_graph(graph),
-            "courseGraph": public_graph(latest_graph),
+            "graph": public_graph(graph, release),
+            "courseGraph": public_graph(latest_graph, latest_release),
+            "courseMaterials": [{"id": d["id"], "filename": d["filename"]} for d in latest_release.payload.get("documents", [])] if latest_release else [],
             "evidenceStates": {
                 c["id"]: {level: effective_state(state.evidence.get(c["id"], {}).get(level)) for level in DIFFICULTIES}
                 for c in graph["concepts"]

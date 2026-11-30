@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, Reference, Assessment, RunSummary, LearningMaterial } from "@/lib/backend";
+import { api, prepareUploadedBatch, Reference, Assessment, RunSummary, LearningMaterial } from "@/lib/backend";
 import type { AgentRun } from "@/lib/agent-activity/contracts";
 import { newestRuns, preparationPhase, workingStates, blockedStates } from "@/lib/learning-status";
 import { AgentActivityWorkspace } from "./agent-activity-workspace";
@@ -56,6 +56,7 @@ function Materials() {
   const [reviewTarget, setReviewTarget] = useState<{ id: string; filename: string } | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const uploadReceipts = useRef<Parameters<typeof prepareUploadedBatch>[2]>(new Map());
   async function create(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
     try { const course = await api<{ id: string }>("courses", { title: title.trim() }); await ws.loadCourses(); ws.selectCourse(course.id); setTitle(""); setCreateOpen(false); setMessage("Course created. Add your first material when you’re ready."); }
@@ -63,16 +64,12 @@ function Materials() {
   }
   async function upload(e: FormEvent) {
     e.preventDefault(); const id = ws.courseId; setBusy(true); setError(""); setMessage("");
-    const completed: string[] = [];
     try {
-      for (const file of files) {
-        if (!/\.(pdf|txt)$/i.test(file.name) || file.size === 0 || file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: choose a non-empty PDF or text file up to 20 MiB.`);
-        const form = new FormData(); form.append("file", file);
-        const receipt = await api<{ duplicate: boolean }>(`courses/${id}/documents`, form);
-        completed.push(file.name); setMessage(`${completed.length} of ${files.length} saved${receipt.duplicate ? " (existing material reused)" : ""}. Processing continues in the background.`);
-      }
+      const count = await prepareUploadedBatch(id, files, uploadReceipts.current);
+      setMessage(count ? `Preparing a new hierarchy from ${count} new ${count === 1 ? "file" : "files"}.` : "These files are already in the course.");
+      uploadReceipts.current.clear();
       setFiles([]); if (input.current) input.current.value = ""; setUploadOpen(false);
-    } catch (e) { setError((e as Error).message); setFiles(files.filter(f => !completed.includes(f.name))); }
+    } catch (e) { setError((e as Error).message); }
     finally { await ws.refresh(); setBusy(false); }
   }
   async function removeCourse() {
@@ -144,7 +141,7 @@ function Materials() {
     {removeTarget && <LearningDialog title="Remove material" onClose={() => { if (!busy) setRemoveTarget(null); }}><div className="materials-dialog-form"><p>Remove <strong>{removeTarget.filename}</strong> and its saved lessons and quizzes? This cannot be undone.</p><p>Materials used by saved course releases or activity cannot be removed.</p>{error && <p role="alert" className="live-error">{error}</p>}<div className="live-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setRemoveTarget(null)}>Cancel</button><button type="button" className="button dark" disabled={busy} onClick={() => void removeMaterial()}>{busy ? "Removing…" : "Remove material"}</button></div></div></LearningDialog>}
     {lessonTarget && <MaterialLessonsDialog key={lessonTarget.id} documentId={lessonTarget.id} filename={lessonTarget.filename} onClose={() => setLessonTarget(null)} />}
     {reviewTarget && <FlaggedLessonsReview documentId={reviewTarget.id} filename={reviewTarget.filename} onClose={() => setReviewTarget(null)} />}
-    {uploadOpen && ws.courseId && <LearningDialog title={`Add materials to ${courseName}`} onClose={() => setUploadOpen(false)}><form onSubmit={upload} className="materials-dialog-form"><p>Choose PDF or UTF-8 text files up to 20 MiB each. PDFs can have up to 200 pages; scanned PDFs need text recognition before upload.</p><label htmlFor="material-files">Course materials</label><input ref={input} id="material-files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple disabled={busy} onChange={e => { setFiles(Array.from(e.target.files || [])); setError(""); }} />{files.length > 0 && <ul className="materials-selected-files">{files.map((file, index) => <li key={`${file.name}-${index}`}>{file.name} <span>{(file.size / (1024 * 1024)).toFixed(1)} MiB</span></li>)}</ul>}{error && <p role="alert" className="live-error">{error}</p>}<button className="button dark" disabled={busy || !files.length}>{busy ? "Saving…" : `Upload${files.length ? ` ${files.length} ${files.length === 1 ? "file" : "files"}` : " materials"}`}</button></form></LearningDialog>}
+    {uploadOpen && ws.courseId && <LearningDialog title={`Add materials to ${courseName}`} onClose={() => { if (!busy) setUploadOpen(false); }}><form onSubmit={upload} className="materials-dialog-form"><p>Once preparation finishes, Learn will use a new hierarchy built only from the new files in this upload.</p><p>Choose PDF or UTF-8 text files up to 20 MiB each. PDFs can have up to 200 pages; scanned PDFs need text recognition before upload.</p><label htmlFor="material-files">Course materials</label><input ref={input} id="material-files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple disabled={busy} onChange={e => { setFiles(Array.from(e.target.files || [])); setError(""); }} />{files.length > 0 && <ul className="materials-selected-files">{files.map((file, index) => <li key={`${file.name}-${index}`}>{file.name} <span>{(file.size / (1024 * 1024)).toFixed(1)} MiB</span></li>)}</ul>}{error && <p role="alert" className="live-error">{error}</p>}<button className="button dark" disabled={busy || !files.length}>{busy ? "Saving…" : `Upload${files.length ? ` ${files.length} ${files.length === 1 ? "file" : "files"}` : " materials"}`}</button></form></LearningDialog>}
   </div>;
 }
 

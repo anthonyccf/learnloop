@@ -6,7 +6,7 @@ import { hierarchy, type HierarchyTopic } from "@/lib/topic-hierarchy";
 
 type Status = "unassessed" | "developing" | "demonstrated" | "review_due";
 export type BrainGraph = {
-  concepts: { id: string; title: string; targetDifficulty: Difficulty }[];
+  concepts: { id: string; title: string; targetDifficulty: Difficulty; materialIds?: string[] }[];
   prerequisites: { prerequisite: string; dependent: string }[];
   related: { first: string; second: string }[];
   topics?: HierarchyTopic[];
