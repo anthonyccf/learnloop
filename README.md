@@ -2,7 +2,7 @@
 
 LearnLoop is a course-grounded learning application. The Expert agent prepares lessons and questions from course materials, the Tutor selects learning activities, and the Assessing agent provides feedback and records evidence of understanding.
 
-This submission includes the Next.js frontend, FastAPI backend, background worker, and a populated SQLite database. The database contains four courses and five uploaded documents from the original workspace. **Large Language Model**, **LLM2**, and **LLM3** have published concepts and lessons. **Malware** is an empty course. Previous learner responses, sessions, run histories, and model-call records have been cleared from the included database.
+This submission includes the Next.js frontend, FastAPI backend, background worker, and a populated SQLite database copied from the original workspace. The database includes course materials, learner responses, sessions, run histories, and model-call records.
 
 ## Prerequisites
 

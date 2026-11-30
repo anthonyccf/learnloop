@@ -2649,12 +2649,20 @@ select {
 .materials-state-ready { background: #edf4ff; color: #155fc5; }
 .materials-state-review { background: #fff5df; color: #805d2f; }
 .materials-state-working { background: #f0f2ef; color: #69736c; }
-.materials-item .material-preview { width: auto; }
-.materials-item .material-preview .button { min-height: 42px; font-size: 12px; white-space: nowrap; }
+.materials-item-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.materials-item-actions > .button, .materials-item .material-preview > .button { min-height: 42px; padding: 8px 12px; font-size: 12px; white-space: nowrap; }
+.materials-item .material-preview { display: contents; }
+.materials-item-actions:has(.slide-viewer) { grid-column: 1 / -1; }
+.materials-item-actions .slide-viewer { flex-basis: 100%; width: 100%; }
 .materials-item .slide-viewer { grid-column: 1 / -1; }
 .materials-item .slide-canvas { max-height: min(40vh, 420px); }
 .materials-item .slide-canvas[aria-busy="true"] { background: #edf4ff; }
 .materials-item .slide-canvas[data-fit="true"] { height: min(40vh, 420px); }
+.material-activity { margin-top: 6px; font-size: 11px; line-height: 1.5; }
+.material-activity p { margin: 0 0 3px; color: var(--muted); }
+.material-activity a, .material-activity button { color: #155fc5; font: inherit; font-weight: 600; }
+.material-activity button { margin-left: 12px; padding: 0; border: 0; background: transparent; cursor: pointer; text-decoration: underline; }
+.material-activity button:disabled { opacity: .6; cursor: wait; }
 .materials-coverage { margin-top: 6px; color: var(--muted); font-size: 11px; }
 .materials-coverage summary { width: fit-content; min-height: 28px; cursor: pointer; }
 .materials-coverage p { margin: 2px 0 6px; }
@@ -2702,8 +2710,8 @@ select {
   .materials-item { grid-template-columns: 38px minmax(0,1fr) auto; gap: 10px; padding: 15px 0; }
   .materials-file-icon { width: 36px; height: 42px; }
   .materials-state { grid-column: 2; justify-self: start; padding: 4px 8px; }
-  .materials-item .material-preview { grid-column: 3; grid-row: 1 / span 2; }
-  .materials-item .material-preview .button { padding: 8px; }
+  .materials-item-actions { grid-column: 2 / -1; grid-row: auto; }
+  .materials-item-actions:has(.slide-viewer) { grid-column: 1 / -1; }
   .materials-library-empty { align-items: flex-start; flex-direction: column; }
   .materials-empty { padding: 22px 0; }
 }
@@ -4110,3 +4118,30 @@ select {
 .tutor-topic-progress-scale i { display: block; width: 86px; height: 9px; border: 1px solid #c2d4e8; border-radius: 5px; background: linear-gradient(to right, rgb(255, 232, 166), rgb(150, 192, 162)); }
 
 .tutor-topic-progress-scale .tutor-topic-unlearned { display: inline-block; width: 10px; height: 10px; border: 1px solid #b4c4b7; border-radius: 3px; background: #fff; }
+
+.material-lessons-layout { display: grid; grid-template-columns: minmax(160px, 230px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.material-lessons-list { display: grid; gap: 4px; max-height: 60vh; overflow-y: auto; }
+.material-lessons-list button { padding: 10px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.material-lessons-list button[aria-current="true"] { background: #edf4ff; color: #155fc5; font-weight: 650; }
+.material-lessons-list button:hover { background: #f0f4f8; }
+.material-lessons-content { min-width: 0; }
+.material-lessons-content > h3 { margin: 0 0 8px; font-size: 20px; }
+.material-lessons-objective { color: var(--muted); margin: 0 0 16px; }
+.material-lessons-level { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; }
+.material-lessons-level select { padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); }
+@media (max-width: 700px) { .material-lessons-layout { grid-template-columns: 1fr; gap: 16px; } .material-lessons-list { max-height: 160px; border-bottom: 1px solid var(--line); padding-bottom: 8px; } }
+
+.activity-continuation-link { color: #155fc5; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+.activity-review-completed { margin: 18px 0; padding: 16px; border: 1px solid #b9d6bd; border-radius: 10px; background: #edf8ee; color: #235c33; }
+.activity-review-completed p { margin: 5px 0 8px; }
+
+.flagged-review-correct { color: #276344; font-weight: 700; }
+
+.activity-review-needed { margin: 18px 0; padding: 16px; border: 1px solid #e8d4ac; border-radius: 10px; background: #fff8ed; }
+.activity-review-needed h3 { margin: 0 0 6px; font-size: 16px; }
+.activity-review-needed p { margin: 5px 0 12px; }
+.activity-review-needed ul { padding: 0; margin: 8px 0 0; list-style: none; }
+.activity-review-needed li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 0; border-top: 1px solid #eadcc6; }
+.activity-review-needed li p { margin: 4px 0 0; }
+.activity-review-needed li button { flex-shrink: 0; }

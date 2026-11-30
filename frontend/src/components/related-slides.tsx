@@ -6,9 +6,9 @@ import { api, Reference } from "@/lib/backend";
 import { useWorkspace } from "./workspace-provider";
 import { LearningDialog } from "./learning-dialog";
 
-export function SourceLink({ references, context = "question" }: { references: Reference[]; context?: "lesson" | "question" }) {
+export function SourceLink({ references, context = "question", className = "learning-source-link" }: { references: Reference[]; context?: "lesson" | "question"; className?: string }) {
   const [open, setOpen] = useState(false);
-  return <><button className="learning-source-link" onClick={() => setOpen(true)}>{references.length ? `View ${context} sources` : "Browse course materials"} ↗</button>
+  return <><button type="button" className={className} onClick={() => setOpen(true)}>{references.length ? `View ${context} sources` : "Browse course materials"} ↗</button>
     {open && <LearningDialog title={`Sources for this ${context}`} onClose={() => setOpen(false)} wide><RelatedSlides references={references} context={context} /></LearningDialog>}
   </>;
 }

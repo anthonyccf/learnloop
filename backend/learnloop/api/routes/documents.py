@@ -1,12 +1,13 @@
 """Documents HTTP endpoints; registered by the application factory."""
 
+import copy
 import hashlib
 import json
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Body, Depends, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from learnloop.agents.expert.manual_review import approve_draft, flagged_lessons
 from learnloop.agents.expert.materials import (
@@ -26,6 +27,9 @@ from learnloop.persistence.database import (
     CourseRelease,
     Document,
     Run,
+    RunHierarchy,
+    RunMaterial,
+    SlideEvidence,
 )
 from learnloop.persistence.releases import get_release, scope_fingerprint
 from learnloop.runtime.events import inspection_record_fingerprints, inspection_snapshots, new_run
@@ -39,6 +43,28 @@ def build_router(context: ApiContext):
     owned = context.owned
     owner = context.owner
     settings = context.settings
+
+    @router.post("/api/documents/{document_id}/remove")
+    def remove_document(document_id: str, principal=Depends(owner)):
+        with factory.begin() as db:
+            doc = owned(db, Document, document_id, principal)
+            lock_course(db, doc.course_id)
+            db.refresh(doc)
+            if not settings.uses_sqlite:
+                raise HTTPException(409, "Removing materials is not supported for this vector store.")
+            runs = list(db.scalars(select(Run).where(Run.course_id == doc.course_id)))
+            if any(run.snapshot.get("status") in ("queued", "running", "paused") for run in runs):
+                raise HTTPException(409, "Wait for course activity to finish before removing a material.")
+            releases = db.scalars(select(CourseRelease).where(CourseRelease.course_id == doc.course_id))
+            if any(document_id in json.dumps(release.payload) for release in releases):
+                raise HTTPException(409, "This material is part of a saved course release and cannot be removed without affecting learning history.")
+            if db.scalar(select(RunMaterial.id).where(RunMaterial.id == document_id).limit(1)) is not None or any(document_id in json.dumps([run.input, run.snapshot]) for run in runs):
+                raise HTTPException(409, "This material is used by saved activity and cannot be removed without affecting its history.")
+            db.execute(delete(ChunkEmbedding).where(ChunkEmbedding.document_id == document_id))
+            db.execute(delete(SlideEvidence).where(SlideEvidence.document_id == document_id))
+            db.execute(delete(Chunk).where(Chunk.document_id == document_id))
+            db.delete(doc)
+            return {"status": "removed"}
 
     @router.post("/api/documents/{document_id}/rename")
     def rename_document(document_id: str, body: DocumentRename, principal=Depends(owner)):
@@ -640,20 +666,20 @@ def build_router(context: ApiContext):
                 for key, value in doc.graph.items()
                 if key not in ("resources", "reviewDrafts")
             }
-            chunks = {
-                c.id: {"text": c.text}
-                for c in db.scalars(select(Chunk).where(Chunk.document_id == doc.id))
-            }
+            document_chunks = list(db.scalars(select(Chunk).where(Chunk.document_id == doc.id)))
+            chunks = {chunk.id: {"text": chunk.text} for chunk in document_chunks}
+            pages = {chunk.id: chunk.page for chunk in document_chunks}
             return {
                 "documentId": doc.id,
                 "status": doc.status,
                 "resources": graph,
-                "learningMaterials": public_materials(doc, source_chunks=chunks),
+                "learningMaterials": public_materials(doc, source_pages=pages, source_chunks=chunks),
             }
 
     def document_chunks(db, document_id):
         return {
-            c.id: {"text": c.text}
+            c.id: {"text": c.text, "document_id": c.document_id, "page": c.page,
+                   "label": db.get(Document, document_id).filename}
             for c in db.scalars(select(Chunk).where(Chunk.document_id == document_id))
         }
 
@@ -662,6 +688,79 @@ def build_router(context: ApiContext):
             if run.snapshot["status"] in ("queued", "running", "paused"):
                 return run
         return None
+
+    def review_run(db, run_id, principal):
+        run = owned(db, Run, run_id, principal)
+        if not run.input.get("run_scoped") or run.snapshot["workflow"] != "course_preparation":
+            raise HTTPException(404, "Run-specific review not found.")
+        return run
+
+    def queue_review_continuation(db, course, source, feedback=None):
+        keys = ("run_scoped", "document_id", "selected_document_ids", "requested_document_ids",
+                "hierarchy_mode", "parent_run_id", "analyzed_ids", "prompt_template",
+                "prompt_template_fingerprint", "review_all_sections")
+        inputs = {key: copy.deepcopy(source.input[key]) for key in keys if key in source.input}
+        inputs["materialReviewFeedback"] = feedback or {}
+        run = new_run(db, course, "course_preparation", inputs)
+        for material in db.scalars(select(RunMaterial).where(RunMaterial.run_id == source.id)):
+            db.add(RunMaterial(run_id=run.id, **{
+                key: copy.deepcopy(getattr(material, key))
+                for key in ("id", "course_id", "filename", "sha256", "status", "pages", "graph")
+            }))
+        hierarchy = db.get(RunHierarchy, source.id)
+        if hierarchy:
+            db.add(RunHierarchy(run_id=run.id, graph=copy.deepcopy(hierarchy.graph),
+                                documents=copy.deepcopy(hierarchy.documents), ready=False))
+        source.input = {**source.input, "review_continuation_run_id": run.id}
+        return run
+
+    @router.get("/api/agent-activity/runs/{run_id}/flagged-lessons")
+    def list_run_flagged_lessons(run_id: str, principal=Depends(owner)):
+        with factory() as db:
+            run = review_run(db, run_id, principal)
+            documents = []
+            for material in db.scalars(select(RunMaterial).where(RunMaterial.run_id == run.id)):
+                lessons = flagged_lessons(material.graph, document_chunks(db, material.id))
+                if lessons:
+                    documents.append({"documentId": material.id, "filename": material.filename, "lessons": lessons})
+            return {"documents": documents, "continuationRunId": run.input.get("review_continuation_run_id")}
+
+    @router.post("/api/agent-activity/runs/{run_id}/flagged-lessons/{document_id}/{concept_id}/{action}")
+    def review_run_lesson(run_id: str, document_id: str, concept_id: str, action: str,
+                          body: LessonRegeneration | None = Body(default=None), principal=Depends(owner)):
+        if action not in ("approve", "regenerate"):
+            raise HTTPException(404, "Review action not found.")
+        with factory.begin() as db:
+            run = review_run(db, run_id, principal)
+            course = lock_course(db, run.course_id)
+            db.refresh(run)
+            if run.snapshot["status"] != "needs_review" or run.input.get("review_continuation_run_id"):
+                raise HTTPException(409, "This activity is no longer available for review.")
+            if any(item.snapshot["status"] in ("queued", "running", "paused") for item in db.scalars(select(Run).where(Run.course_id == course.id))):
+                raise HTTPException(409, "Wait for the current preparation run to finish.")
+            material = db.get(RunMaterial, (run.id, document_id))
+            if not material or concept_id not in material.graph.get("sourceIssues", {}):
+                raise HTTPException(404, "Flagged lesson not found in this activity.")
+            if action == "regenerate":
+                saved = material.graph.get("reviewDrafts", {}).get(concept_id, {})
+                feedback = {"previousFeedback": saved.get("feedback") or {"message": material.graph["sourceIssues"][concept_id].get("message")}}
+                if body and body.notes.strip():
+                    feedback["reviewerNotes"] = body.notes.strip()
+                continuation = queue_review_continuation(db, course, run, {concept_id: feedback})
+                return {"status": "queued", "runId": continuation.id}
+            try:
+                graph = approve_draft(material.graph, concept_id, document_chunks(db, document_id), principal)
+            except ServiceError as error:
+                raise HTTPException(409, error.message) from error
+            graph["resources"][concept_id]["promptTemplateFingerprint"] = run.input.get("prompt_template_fingerprint")
+            material.graph = graph
+            db.flush()
+            remaining = sum(len(flagged_lessons(item.graph, document_chunks(db, item.id))) for item in
+                            db.scalars(select(RunMaterial).where(RunMaterial.run_id == run.id)))
+            if remaining:
+                return {"status": "approved", "remaining": remaining}
+            continuation = queue_review_continuation(db, course, run)
+            return {"status": "approved", "remaining": 0, "runId": continuation.id}
 
     @router.get("/api/documents/{document_id}/flagged-lessons")
     def list_flagged_lessons(document_id: str, principal=Depends(owner)):

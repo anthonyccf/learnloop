@@ -54,7 +54,7 @@ def approval_blocker(draft, chunks, objective):
 
 
 def public_draft(draft):
-    """The lesson and question wording; keys, hints and rubrics never leave the server."""
+    """Return draft wording and answer information for human review."""
     if not draft:
         return None
     return {
@@ -64,6 +64,9 @@ def public_draft(draft):
                 "difficulty": q.get("difficulty", "intermediate"),
                 "prompt": q.get("prompt"),
                 "choices": q.get("choices", []),
+                "correctChoiceId": q.get("correctChoiceId"),
+                "referenceAnswer": q.get("referenceAnswer"),
+                "explanation": q.get("explanation"),
             }
             for q in draft.get("tests", [])
         ],
@@ -80,9 +83,17 @@ def flagged_lessons(graph, chunks):
         saved = graph.get("reviewDrafts", {}).get(concept_id, {})
         draft = saved.get("draft")
         blocker = approval_blocker(draft, chunks, objectives.get(concept_id))
+        references = []
+        for source in (draft or {}).get("lesson", {}).get("sources", []):
+            chunk = chunks.get(source.get("chunkId"), {})
+            if chunk.get("document_id") and chunk.get("page"):
+                reference = {"documentId": chunk["document_id"], "page": chunk["page"], "label": chunk.get("label", "Course material")}
+                if reference not in references:
+                    references.append(reference)
         result.append(
             {
                 "conceptId": concept_id,
+                "references": references,
                 "title": issue.get("title") or concepts[concept_id]["title"],
                 "code": issue.get("code"),
                 "message": issue.get("message"),

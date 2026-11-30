@@ -7,6 +7,7 @@ import { agentRoles, type AgentRole, type AgentRun, type AgentEvent } from "@/li
 import { newestRuns, workingStates, blockedStates } from "@/lib/learning-status";
 import { AgentPortrait, agentNames } from "./agent-portrait";
 import { useWorkspace } from "./workspace-provider";
+import { FlaggedLessonsReview } from "./flagged-lessons-review";
 
 const owners: Record<string, AgentRole> = { course_preparation: "expert", next_activity: "tutoring", assessment: "assessing" };
 const workflowNames: Record<string, string> = { course_preparation: "Course preparation", next_activity: "Practice activity", assessment: "Answer review" };
@@ -49,6 +50,11 @@ export function AgentActivityWorkspace() {
   const [snapshot, setSnapshot] = useState<AgentRun | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [flagged, setFlagged] = useState<{ documentId: string; filename: string; lessons: { conceptId: string; title: string; message: string }[] }[]>([]);
+  const [reviewTarget, setReviewTarget] = useState<{ documentId: string; filename: string; conceptId: string } | null>(null);
+  const [reviewContinuation, setReviewContinuation] = useState<string | null>(null);
+  const [flaggedRunId, setFlaggedRunId] = useState("");
+  const [reviewOutcome, setReviewOutcome] = useState<{ sourceId: string; runId: string; status: string } | null>(null);
   const detailPanel = useRef<HTMLElement>(null);
   const listScrollY = useRef(0);
   const [showAll, setShowAll] = useState(false);
@@ -83,17 +89,57 @@ export function AgentActivityWorkspace() {
     if (selectedId && window.matchMedia("(max-width: 850px)").matches) requestAnimationFrame(() => detailPanel.current?.scrollIntoView({ block: "start" }));
   }, [selectedId]);
   useEffect(() => {
-    if (!id) return;
+    if (!id || !courseId) return;
     let active = true;
     const update = () => api<AgentRun>(`agent-activity/runs/${id}`).then(value => {
       if (!active) return;
-      if (value.courseId !== courseId) { setError("This activity belongs to another course."); return; }
+      if (value.courseId !== courseId) {
+        setSelectedId("");
+        setSnapshot(null);
+        setError("");
+        syncUrl({ run: null });
+        return;
+      }
       setSnapshot(value); setError("");
     }).catch(e => { if (active) setError(e.message); });
     void update();
     const timer = setInterval(update, 4000);
     return () => { active = false; clearInterval(timer); };
   }, [id, courseId]);
+  useEffect(() => {
+    if (!id || snapshot?.id !== id || snapshot.courseId !== courseId || snapshot.workflow !== "course_preparation" || snapshot.status !== "needs_review") return;
+    let active = true;
+    api<{ documents: typeof flagged; continuationRunId: string | null }>(`agent-activity/runs/${id}/flagged-lessons`)
+      .then(data => { if (active) { setFlagged(data.documents); setReviewContinuation(data.continuationRunId); setFlaggedRunId(id); } })
+      .catch(() => { if (active) setFlagged([]); });
+    return () => { active = false; };
+  }, [id, courseId, snapshot, reviewTarget]);
+  useEffect(() => {
+    if (!id || flaggedRunId !== id || !reviewContinuation) return;
+    let active = true;
+    const resolve = async () => {
+      let next: string | null = reviewContinuation;
+      const visited = new Set<string>([id]);
+      while (next && !visited.has(next) && visited.size < 50) {
+        const current: string = next;
+        visited.add(current);
+        const item = runs.find(candidate => candidate.id === current);
+        if (!item) return;
+        if (item.status !== "needs_review") {
+          if (active) setReviewOutcome({ sourceId: id, runId: current, status: item.status });
+          return;
+        }
+        const detail = await api<{ continuationRunId: string | null }>(`agent-activity/runs/${current}/flagged-lessons`);
+        if (!detail.continuationRunId) {
+          if (active) setReviewOutcome({ sourceId: id, runId: current, status: item.status });
+          return;
+        }
+        next = detail.continuationRunId;
+      }
+    };
+    void resolve().catch(() => { if (active) setReviewOutcome(null); });
+    return () => { active = false; };
+  }, [id, flaggedRunId, reviewContinuation, runs]);
   function clearSelection(restorePosition = false) {
     setSelectedId(""); setError(""); syncUrl({ run: null });
     if (restorePosition) requestAnimationFrame(() => window.scrollTo(0, listScrollY.current));
@@ -126,6 +172,13 @@ export function AgentActivityWorkspace() {
       {!run ? <div className="activity-empty"><span className="activity-empty-symbol" aria-hidden="true">◎</span><h3>{error ? "Activity unavailable" : "Loading activity…"}</h3><p>{error ? "Return to the activity list to choose another run." : "Loading the recorded work and results."}</p></div> : <>
         <div className="activity-detail-header"><div><p className="eyebrow">{agentNames[owners[run.workflow]] || "LEARNING TEAM"} · {timestamp(run.events[0]?.at)}</p><h2>{workflowNames[run.workflow] || run.label}</h2>{run.conceptId && course?.graph.concepts.find(concept => concept.id === run.conceptId)?.title && <p className="activity-concept-name">{course.graph.concepts.find(concept => concept.id === run.conceptId)?.title}</p>}</div><Status value={run.status} /></div><p className="activity-summary">{run.summary}</p>
         {run.error && <p className="live-error" role="alert">{run.error.message}</p>}
+        {flaggedRunId === run.id && reviewContinuation && run.status === "needs_review" && (() => {
+          const outcome = reviewOutcome?.sourceId === run.id ? reviewOutcome : null;
+          const target = outcome?.runId || reviewContinuation;
+          const completed = outcome?.status === "completed";
+          return <div className={completed ? "activity-review-completed" : "activity-summary"}>{completed ? <><strong>Review completed</strong><p>The follow-up activity completed successfully.</p></> : <span>Review continued in a newer activity. </span>}<Link className="activity-continuation-link" href={`/agents?run=${encodeURIComponent(target)}`} onClick={event => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); setSelectedId(target); setError(""); syncUrl({ run: target }, true); }}>{completed ? "View completed activity →" : "View newer activity →"}</Link></div>;
+        })()}
+        {run.workflow === "course_preparation" && run.status === "needs_review" && flaggedRunId === run.id && !reviewContinuation && flagged.length > 0 && <section className="activity-review-needed" aria-label="Lessons needing review"><h3>Lessons needing your review</h3><p>Review the flagged draft and its sources, then approve it or ask the Expert to regenerate it.</p>{flagged.map(document => <div key={document.documentId}><strong>{document.filename}</strong><ul>{document.lessons.map(lesson => <li key={lesson.conceptId}><div><strong>{lesson.title}</strong><p>{lesson.message}</p></div><button className="button secondary" type="button" onClick={() => setReviewTarget({ documentId: document.documentId, filename: document.filename, conceptId: lesson.conceptId })}>Review lesson</button></li>)}</ul></div>)}</section>}
         {!!run.allowedCommands.length && <div className="activity-next-action"><strong>Next action</strong><div className="live-actions">{run.allowedCommands.map(kind => <button key={kind} disabled={busy} className="button dark" onClick={() => void command(kind)}>{busy ? "Processing…" : kind === "retry" ? "Retry processing" : "Resume processing"}</button>)}</div></div>}
         <div className="activity-stages"><details><summary><span>Agent stages</span><span>{agentRoles.length} agents</span></summary><div>{agentRoles.map(agent => { const stage = run.agents[agent]; return <details className="activity-stage" key={agent}><summary><AgentPortrait role={agent} size={32} /><strong>{agentNames[agent]}</strong><Status value={stage.status} /></summary><div><h3>{stage.task}</h3><p>{stage.detail}</p>{stage.tool && <small>Tool: {readable(stage.tool)}</small>}{stage.error && <p className="live-error">{stage.error.message}</p>}</div></details>; })}</div></details></div>
         <div className="activity-results"><details><summary>Work timeline <span>{events.length} steps</span></summary><div>{events.length ? <ol className="activity-event-list">{groupEvents(events).map(group => group.length === 1 ? <EventItem key={group[0].id} event={group[0]} /> : <li className="activity-event-group" key={group[0].id}><details><summary><strong>{group[0].type === "agent.step" ? group[0].payload.task : "Task updates"}</strong><span>{group.length} updates</span></summary><p>{group.at(-1)?.type === "agent.step" ? (group.at(-1) as Extract<AgentEvent, { type: "agent.step" }>).payload.detail : ""}</p><ol>{group.map(event => <EventItem key={event.id} event={event} />)}</ol></details></li>)}</ol> : <p>No recorded steps yet.</p>}</div></details>
@@ -140,6 +193,7 @@ export function AgentActivityWorkspace() {
       </section>
       {visible.length > 8 && <button className="activity-show-more" onClick={() => setShowAll(value => !value)}>{showAll ? "Show recent activities" : `Show all ${visible.length} activities`}</button>}
     </>}
+    {reviewTarget && run && <FlaggedLessonsReview documentId={reviewTarget.documentId} filename={reviewTarget.filename} conceptId={reviewTarget.conceptId} runId={run.id} onClose={() => setReviewTarget(null)} />}
   </div>;
 }
 

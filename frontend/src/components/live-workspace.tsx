@@ -1,13 +1,15 @@
 "use client";
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, Reference, Assessment } from "@/lib/backend";
+import { api, Reference, Assessment, RunSummary, LearningMaterial } from "@/lib/backend";
+import type { AgentRun } from "@/lib/agent-activity/contracts";
+import { newestRuns, preparationPhase, workingStates, blockedStates } from "@/lib/learning-status";
 import { AgentActivityWorkspace } from "./agent-activity-workspace";
 import { useWorkspace } from "./workspace-provider";
-import { SlideViewer } from "./related-slides";
+import { SlideViewer, SourceLink } from "./related-slides";
 import { LearningDialog } from "./learning-dialog";
 import { FlaggedLessonsReview } from "./flagged-lessons-review";
-import { GenerateMaterials, LearningWorkspace } from "./study-materials";
+import { GenerateMaterials, LearningWorkspace, LessonContents } from "./study-materials";
 import { RichText } from "./rich-text";
 import { KnowledgeMap } from "./knowledge-map";
 import { Practice } from "./practice";
@@ -24,7 +26,7 @@ export function LiveWorkspace({ view }: { view: string }) {
     {(view === "learn" || view === "map" || view === "tutor") && ws.course ? null : view === "today" ? <header className="today-heading"><p>{ws.course?.title || "Your workspace"}</p><h1>Today</h1></header> : <div className="page-heading"><div><p className="eyebrow">{ws.course?.title || "YOUR WORKSPACE"}</p><h1>{labels[view]}</h1><p className="subtitle">{view === "materials" ? "Keep your course files and prepared lessons together." : view === "map" ? "Explore how your course concepts connect and where your understanding is growing." : view === "progress" ? "Review your assessed understanding and saved practice history." : view === "agents" ? "Follow your learning team, explore their work, and see what happens next." : "Your materials, learning activities, and progress in one place."}</p></div>{view !== "materials" && view !== "progress" && view !== "agents" && <button className="button secondary" onClick={() => { void ws.loadCourses().then(ws.refresh); }}>Refresh</button>}</div>}
     {ws.error && <p className="live-error" role="alert">{ws.error}</p>}
     {ws.loading ? <p role="status">Connecting to your workspace…</p> : <>
-      {view === "materials" ? <Materials /> : !ws.courseId ? <section className="live-card"><h2>Start with your course materials</h2><p>Create a course and upload a PDF or text file to begin.</p><Link className="button dark" href="/materials">Add course materials</Link></section> : !ws.course ? <p role="status">Loading course…</p> : <>
+      {view === "materials" ? <Materials key={ws.courseId} /> : !ws.courseId ? <section className="live-card"><h2>Start with your course materials</h2><p>Create a course and upload a PDF or text file to begin.</p><Link className="button dark" href="/materials">Add course materials</Link></section> : !ws.course ? <p role="status">Loading course…</p> : <>
         {view === "today" && <TodayWorkspace key={ws.courseId} />}
         {view === "tutor" && <TutorSession key={ws.courseId} />}
         {view === "learn" && <LearningWorkspace key={ws.courseId} practice={<Practice key={ws.courseId} />} />}
@@ -47,6 +49,10 @@ function Materials() {
   const [createOpen, setCreateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ kind: "course" } | { kind: "document"; id: string } | null>(null);
+  const [removeCourseOpen, setRemoveCourseOpen] = useState(false);
+  const [removeCourseName, setRemoveCourseName] = useState("");
+  const [removeTarget, setRemoveTarget] = useState<{ id: string; filename: string } | null>(null);
+  const [lessonTarget, setLessonTarget] = useState<{ id: string; filename: string } | null>(null);
   const [reviewTarget, setReviewTarget] = useState<{ id: string; filename: string } | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -68,6 +74,27 @@ function Materials() {
       setFiles([]); if (input.current) input.current.value = ""; setUploadOpen(false);
     } catch (e) { setError((e as Error).message); setFiles(files.filter(f => !completed.includes(f.name))); }
     finally { await ws.refresh(); setBusy(false); }
+  }
+  async function removeCourse() {
+    if (!ws.courseId || removeCourseName !== courseName) return;
+    setBusy(true); setError("");
+    try {
+      await api(`courses/${encodeURIComponent(ws.courseId)}/remove`, {});
+      setRemoveCourseOpen(false); setRemoveCourseName("");
+      ws.selectCourse("");
+      await ws.loadCourses();
+      setMessage(`Removed ${courseName}.`);
+    } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
+  }
+  async function removeMaterial() {
+    if (!removeTarget) return;
+    setBusy(true); setError("");
+    try {
+      await api(`documents/${encodeURIComponent(removeTarget.id)}/remove`, {});
+      setMessage(`Removed ${removeTarget.filename}.`);
+      setRemoveTarget(null);
+      await ws.refresh();
+    } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
   }
   function beginCourseRename() {
     setError(""); setRenameTitle(courseName); setRenameTarget({ kind: "course" });
@@ -94,25 +121,92 @@ function Materials() {
   }
   const courseName = ws.courses.find(course => course.id === ws.courseId)?.title || "this course";
   const documents = ws.course?.documents || [];
+  const preparationRuns = newestRuns(ws.runs).filter(run => run.workflow === "course_preparation");
   return <div className="materials-workspace">
     {!ws.courseId ? <section className="materials-empty"><div className="materials-empty-mark" aria-hidden="true">＋</div><h2>Start with a course</h2><p>Create a course to give your readings and notes a home.</p><button className="button dark" onClick={() => { setError(""); setCreateOpen(true); }}>Create a course</button></section> : !ws.course ? <p role="status">Loading course materials…</p> : <>
-      <div className="materials-toolbar"><p>{documents.length ? `${documents.length} ${documents.length === 1 ? "file" : "files"} in ${courseName}` : `No files in ${courseName} yet`}</p><div><button className="button secondary" onClick={beginCourseRename}>Rename course</button><button className="button secondary" onClick={() => { setError(""); setCreateOpen(true); }}>New course</button><button className="button dark" onClick={() => { setError(""); setFiles([]); setUploadOpen(true); }}>Add materials</button></div></div>
+      <div className="materials-toolbar"><p>{documents.length ? `${documents.length} ${documents.length === 1 ? "file" : "files"} in ${courseName}` : `No files in ${courseName} yet`}</p><div><button className="button secondary" onClick={beginCourseRename}>Rename course</button><button className="button secondary" onClick={() => { setError(""); setRemoveCourseName(""); setRemoveCourseOpen(true); }}>Remove course</button><button className="button secondary" onClick={() => { setError(""); setCreateOpen(true); }}>New course</button><button className="button dark" onClick={() => { setError(""); setFiles([]); setUploadOpen(true); }}>Add materials</button></div></div>
       {message && <p className="materials-message" role="status">{message}</p>}{error && <p className="live-error" role="alert">{error}</p>}
       <section className="materials-library" aria-labelledby="materials-list-title">
         <header><div><h2 id="materials-list-title">Saved materials</h2><p>Source files and their prepared learning resources.</p></div></header>
         {!documents.length ? <div className="materials-library-empty"><p>Your course is ready for its first reading or set of notes.</p><button className="button secondary" onClick={() => setUploadOpen(true)}>Add a file</button></div> : <ul className="materials-list">{documents.map(doc => {
           const state = doc.sourceWarnings?.length ? "review" : doc.status === "published" ? "ready" : doc.status === "needs_review" ? "review" : "working";
           const stateLabel = doc.sourceWarnings?.length ? "Source review warning" : doc.status === "published" ? "Ready" : doc.status === "needs_review" ? "Needs review" : readable(doc.status);
+          const run = preparationRuns.find(item => item.documentId === doc.id || item.documentIds?.includes(doc.id));
           const extension = doc.filename.split(".").pop()?.toUpperCase() || "FILE";
-          return <li className="materials-item" key={doc.id}><span className="materials-file-icon" aria-hidden="true">{extension}</span><div className="materials-file-copy"><div className="materials-file-heading"><h3 title={doc.filename}>{doc.filename}</h3><button type="button" className="materials-rename-link" aria-label={`Rename ${doc.filename}`} title="Rename material" onClick={() => beginDocumentRename(doc)}><Icon name="edit" size={14} /></button></div><p>{[doc.pages ? `${doc.pages} pages` : "", doc.lessonCount ? `${doc.lessonCount} lessons` : "", doc.testCount ? `${doc.testCount} quizzes` : ""].filter(Boolean).join(" · ") || "Learning resources are being prepared."}</p>{!!doc.sourceWarnings?.length && <details className="materials-coverage"><summary>{doc.sourceWarnings.length} source review {doc.sourceWarnings.length === 1 ? "warning" : "warnings"}</summary>{doc.sourceWarnings.map(warning => <p key={warning.conceptId}><strong>{warning.title || warning.conceptId}:</strong> {warning.message}</p>)}<p>Review these sources before publishing the updated course.</p></details>}{!!doc.sourceWarnings?.length && <button type="button" className="button secondary materials-review-button" onClick={() => setReviewTarget({ id: doc.id, filename: doc.filename })}>Review flagged lessons ({doc.sourceWarnings.length})</button>}{doc.status === "needs_review" && <p className="materials-file-note">Generated resources need review before they can be used.</p>}{doc.coverage?.analysisVersion === 2 && <details className="materials-coverage"><summary>Coverage reviewed</summary><p>{doc.coverage.processedPassages} passages across {doc.coverage.totalSections} sections</p></details>}</div><span className={`materials-state materials-state-${state}`}>{stateLabel}</span>{doc.pages > 0 && <SourceButton reference={{ documentId: doc.id, label: doc.filename, page: 1 }} />}</li>;
+          return <li className="materials-item" key={doc.id}><span className="materials-file-icon" aria-hidden="true">{extension}</span><div className="materials-file-copy"><div className="materials-file-heading"><h3 title={doc.filename}>{doc.filename}</h3><button type="button" className="materials-rename-link" aria-label={`Rename ${doc.filename}`} title="Rename material" onClick={() => beginDocumentRename(doc)}><Icon name="edit" size={14} /></button></div><p>{[doc.pages ? `${doc.pages} pages` : "", doc.lessonCount ? `${doc.lessonCount} lessons` : "", doc.testCount ? `${doc.testCount} quizzes` : ""].filter(Boolean).join(" · ") || "Learning resources are being prepared."}</p>{!!doc.sourceWarnings?.length && <details className="materials-coverage"><summary>{doc.sourceWarnings.length} source review {doc.sourceWarnings.length === 1 ? "warning" : "warnings"}</summary>{doc.sourceWarnings.map(warning => <p key={warning.conceptId}><strong>{warning.title || warning.conceptId}:</strong> {warning.message}</p>)}<p>Review these sources before publishing the updated course.</p></details>}{!!doc.sourceWarnings?.length && <button type="button" className="button secondary materials-review-button" onClick={() => setReviewTarget({ id: doc.id, filename: doc.filename })}>Review flagged lessons ({doc.sourceWarnings.length})</button>}{doc.status === "needs_review" && <p className="materials-file-note">Generated resources need review before they can be used.</p>}{doc.coverage?.analysisVersion === 2 && <details className="materials-coverage"><summary>Coverage reviewed</summary><p>{doc.coverage.processedPassages} passages across {doc.coverage.totalSections} sections</p></details>}{run && <MaterialActivity key={run.id} run={run} needsResources={doc.status !== "published" || !doc.lessonCount} />}</div><span className={`materials-state materials-state-${state}`}>{stateLabel}</span><div className="materials-item-actions"><button type="button" className="button secondary materials-remove-button" onClick={() => { setError(""); setRemoveTarget({ id: doc.id, filename: doc.filename }); }}>Remove</button>{doc.lessonCount > 0 && <button type="button" className="button secondary" onClick={() => setLessonTarget({ id: doc.id, filename: doc.filename })}>View lessons</button>}{run && <Link className="button secondary" href={`/agents?run=${encodeURIComponent(run.id)}`}>View activity</Link>}{doc.pages > 0 && <SourceButton reference={{ documentId: doc.id, label: doc.filename, page: 1 }} />}</div></li>;
         })}</ul>}
       </section>
       {ws.courseId && <GenerateMaterials />}
     </>}
     {createOpen && <LearningDialog title="Create a course" onClose={() => setCreateOpen(false)}><form onSubmit={create} className="materials-dialog-form"><label htmlFor="new-course-title">Course title</label><input id="new-course-title" autoFocus required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Machine learning foundations" /><p>Give your readings and notes a shared home.</p>{error && <p role="alert" className="live-error">{error}</p>}<button className="button dark" disabled={busy || !title.trim()}>{busy ? "Creating…" : "Create course"}</button></form></LearningDialog>}
     {renameTarget && <LearningDialog title={renameTarget.kind === "course" ? "Rename course" : "Rename material"} onClose={() => setRenameTarget(null)}><form onSubmit={rename} className="materials-dialog-form"><label htmlFor="rename-title">{renameTarget.kind === "course" ? "Course title" : "Material title"}</label><input id="rename-title" autoFocus required maxLength={renameTarget.kind === "course" ? 200 : 235} value={renameTitle} onChange={e => setRenameTitle(e.target.value)} />{renameTarget.kind === "document" && <p>The original file extension stays in place.</p>}{error && <p role="alert" className="live-error">{error}</p>}<button className="button dark" disabled={busy || !renameTitle.trim()}>{busy ? "Saving…" : "Save title"}</button></form></LearningDialog>}
+    {removeCourseOpen && <LearningDialog title="Remove course" onClose={() => { if (!busy) setRemoveCourseOpen(false); }}><div className="materials-dialog-form"><p>Permanently remove <strong>{courseName}</strong>, including its materials, lessons, activity history, and learner progress. This cannot be undone.</p><label htmlFor="remove-course-name">Type {courseName} to confirm</label><input id="remove-course-name" value={removeCourseName} onChange={event => setRemoveCourseName(event.target.value)} autoComplete="off" />{error && <p role="alert" className="live-error">{error}</p>}<div className="live-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setRemoveCourseOpen(false)}>Cancel</button><button type="button" className="button dark" disabled={busy || removeCourseName !== courseName} onClick={() => void removeCourse()}>{busy ? "Removing…" : "Remove course"}</button></div></div></LearningDialog>}
+    {removeTarget && <LearningDialog title="Remove material" onClose={() => { if (!busy) setRemoveTarget(null); }}><div className="materials-dialog-form"><p>Remove <strong>{removeTarget.filename}</strong> and its saved lessons and quizzes? This cannot be undone.</p><p>Materials used by saved course releases or activity cannot be removed.</p>{error && <p role="alert" className="live-error">{error}</p>}<div className="live-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setRemoveTarget(null)}>Cancel</button><button type="button" className="button dark" disabled={busy} onClick={() => void removeMaterial()}>{busy ? "Removing…" : "Remove material"}</button></div></div></LearningDialog>}
+    {lessonTarget && <MaterialLessonsDialog key={lessonTarget.id} documentId={lessonTarget.id} filename={lessonTarget.filename} onClose={() => setLessonTarget(null)} />}
     {reviewTarget && <FlaggedLessonsReview documentId={reviewTarget.id} filename={reviewTarget.filename} onClose={() => setReviewTarget(null)} />}
     {uploadOpen && ws.courseId && <LearningDialog title={`Add materials to ${courseName}`} onClose={() => setUploadOpen(false)}><form onSubmit={upload} className="materials-dialog-form"><p>Choose PDF or UTF-8 text files up to 20 MiB each. PDFs can have up to 200 pages; scanned PDFs need text recognition before upload.</p><label htmlFor="material-files">Course materials</label><input ref={input} id="material-files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple disabled={busy} onChange={e => { setFiles(Array.from(e.target.files || [])); setError(""); }} />{files.length > 0 && <ul className="materials-selected-files">{files.map((file, index) => <li key={`${file.name}-${index}`}>{file.name} <span>{(file.size / (1024 * 1024)).toFixed(1)} MiB</span></li>)}</ul>}{error && <p role="alert" className="live-error">{error}</p>}<button className="button dark" disabled={busy || !files.length}>{busy ? "Saving…" : `Upload${files.length ? ` ${files.length} ${files.length === 1 ? "file" : "files"}` : " materials"}`}</button></form></LearningDialog>}
+  </div>;
+}
+
+function MaterialLessonsDialog({ documentId, filename, onClose }: { documentId: string; filename: string; onClose: () => void }) {
+  const [lessons, setLessons] = useState<LearningMaterial[] | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [level, setLevel] = useState("standard");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api<{ learningMaterials: LearningMaterial[] }>(`documents/${encodeURIComponent(documentId)}/review`).then(result => {
+      if (!active) return;
+      setLessons(result.learningMaterials);
+      setSelectedId(result.learningMaterials[0]?.conceptId || "");
+    }).catch(cause => { if (active) setError((cause as Error).message); });
+    return () => { active = false; };
+  }, [documentId]);
+  const selected = lessons?.find(lesson => lesson.conceptId === selectedId);
+  const variants = selected?.lessonsByDifficulty;
+  const variantLevels = (["basic", "intermediate", "advanced"] as const).filter(item => variants?.[item]);
+  const lesson = level === "standard" ? selected?.lesson : variants?.[level as "basic" | "intermediate" | "advanced"];
+  const sources = level === "standard" ? selected?.sources || [] : selected?.sourcesByDifficulty?.[level as "basic" | "intermediate" | "advanced"] || [];
+  return <LearningDialog wide title={`Lessons · ${filename}`} onClose={onClose}>
+    {error ? <p className="live-error" role="alert">Could not load lessons: {error}</p> : !lessons ? <p role="status">Loading lessons…</p> : !lessons.length ? <p>No lessons are available for this material yet.</p> : <div className="material-lessons-layout">
+      <nav className="material-lessons-list" aria-label="Lessons in this material">{lessons.map((item, index) => <button type="button" key={item.conceptId} aria-current={item.conceptId === selectedId ? "true" : undefined} onClick={() => { setSelectedId(item.conceptId); setLevel("standard"); }}><span>{index + 1}.</span> {item.lesson.title}</button>)}</nav>
+      {selected && lesson && <article className="material-lessons-content" key={`${selected.conceptId}-${level}`}><h3>{lesson.title}</h3><p className="material-lessons-objective">{lesson.objective}</p>{variantLevels.length > 0 && <label className="material-lessons-level">Lesson version <select value={level} onChange={event => setLevel(event.target.value)}><option value="standard">Standard</option>{variantLevels.map(item => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}</select></label>}<LessonContents material={{ lesson }} /><SourceLink references={sources} context="lesson" className="button secondary" /></article>}
+    </div>}
+  </LearningDialog>;
+}
+
+function MaterialActivity({ run, needsResources }: { run: RunSummary; needsResources: boolean }) {
+  const { refresh } = useWorkspace();
+  const [snapshot, setSnapshot] = useState<AgentRun | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const active = workingStates.has(run.status);
+  const blocked = blockedStates.has(run.status) && needsResources;
+  useEffect(() => {
+    if (!active && !blocked) return;
+    let mounted = true;
+    const update = () => api<AgentRun>(`agent-activity/runs/${run.id}`).then(value => { if (mounted) setSnapshot(value); }).catch(() => {});
+    void update();
+    const timer = setInterval(update, 4000);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [run.id, run.status, active, blocked]);
+  const current = snapshot?.id === run.id ? snapshot : null;
+  const command = current?.allowedCommands.includes("resume") ? "resume" : current?.allowedCommands.includes("retry") ? "retry" : null;
+  const phase = preparationPhase(current?.agents.expert.task || "");
+  const progress = current?.agents.expert.detail.match(/(?:Saved|Prepared)\s+(\d+)\/(\d+)/i);
+  if (!active && !blocked) return null;
+  return <div className="material-activity">
+    {(active || blocked) && <p role="status">{blocked ? "Preparation needs attention" : phase?.title || "Preparing learning materials"}{!blocked && progress && ` · ${progress[1]} of ${progress[2]} learning posts ready`}</p>}
+    {blocked && command && <button type="button" disabled={busy} onClick={async () => {
+      setBusy(true); setError("");
+      try {
+        const latest = await api<AgentRun>(`agent-activity/runs/${run.id}`);
+        if (!latest.allowedCommands.includes(command)) throw new Error("Command no longer available");
+        await api(`agent-activity/runs/${run.id}/commands`, { kind: command, operationId: crypto.randomUUID(), expectedVersion: latest.recordVersion });
+        await refresh();
+      } catch { setError("Couldn’t restart preparation. Open activity for details."); } finally { setBusy(false); }
+    }}>{busy ? "Starting…" : command === "resume" ? "Resume" : "Retry"}</button>}
+    {error && <p role="alert">{error}</p>}
   </div>;
 }
 

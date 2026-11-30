@@ -4,14 +4,16 @@ import { NextRequest } from "next/server";
 const routes = [
   /^courses\/[^/]+\/hierarchy-runs(?:\/[^/]+(?:\/publish)?)?$/,
   /^agent-templates(?:\/(?:save|delete|builtin-prompts))?$/,
-  /^courses(?:\/[^/]+(?:\/(?:documents|rename|materials|organize|learner-state|sessions|search|runs|assessments|hierarchy|hierarchy-sources))?)?$/,
+  /^courses(?:\/[^/]+(?:\/(?:documents|rename|remove|materials|organize|learner-state|sessions|search|runs|assessments|hierarchy|hierarchy-sources))?)?$/,
   /^courses\/[^/]+\/plan(?:\/revise)?$/,
   /^courses\/[^/]+\/concepts\/[^/]+\/target$/,
-  /^documents\/[^/]+\/(?:rename|review|materials|analyze|inspection|pages\/\d+(?:\/slide)?)$/,
+  /^documents\/[^/]+\/(?:rename|remove|review|materials|analyze|inspection|pages\/\d+(?:\/slide)?)$/,
   /^sessions\/[^/]+(?:\/(?:end|next|chat))?$/,
   /^activities\/[^/]+\/(?:hint|responses|present)$/,
   /^submissions\/[^/]+$/,
   /^agent-activity\/runs\/[^/]+(?:\/(?:commands|events|evaluation|stop))?$/,
+  /^agent-activity\/runs\/[^/]+\/flagged-lessons(?:\/[^/]+\/[^/]+\/(?:approve|regenerate))?$/,
+  /^documents\/[^/]+\/flagged-lessons(?:\/[^/]+\/(?:approve|regenerate))?$/,
   /^workbench\/courses\/[^/]+\/memories$/,
   /^evaluations(?:\/(?:bundles|runs|setups|learners|pseudo-runs)(?:\/[a-f0-9]{32})?)?$/,
   /^evaluations\/pseudo-runs\/from-files$/,
@@ -23,7 +25,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const { path } = await context.params;
   const resource = path.join("/");
   const conceptTarget = path.length === 5 && path[0] === "courses" && path[2] === "concepts" && path[4] === "target";
-  if (path.some((p, index) => !(conceptTarget && index === 3 ? /^[a-zA-Z0-9_:-]+$/ : /^[a-zA-Z0-9_-]+$/).test(p)) || !routes.some(r => r.test(resource)))
+  const reviewConcept = (path[0] === "agent-activity" && path[3] === "flagged-lessons" && path.length === 7) ? 5 :
+    (path[0] === "documents" && path[2] === "flagged-lessons" && path.length === 5) ? 3 : -1;
+  if (path.some((p, index) => !((conceptTarget && index === 3) || index === reviewConcept ? /^[a-zA-Z0-9_:-]+$/ : /^[a-zA-Z0-9_-]+$/).test(p)) || !routes.some(r => r.test(resource)))
     return Response.json({ detail: "Unknown API route." }, { status: 404 });
   const url = new URL(request.url);
   const expectedOrigin = `${url.protocol}//${request.headers.get("host") || url.host}`;

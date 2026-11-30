@@ -4,7 +4,7 @@ import copy
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import load_only
 
 from learnloop.agents.expert.materials import MATERIALS_VERSION, material_valid, public_materials
@@ -20,7 +20,7 @@ from learnloop.core.schemas import (
     TopicGroup,
 )
 from learnloop.persistence.database import (
-    Chunk,
+    Activity, Chunk, ChunkEmbedding, Command, CourseRelease, ExpertUsageCall, Job, LearningPlan, ModelBudget, ModelBudgetCall, PlanRevision, ResponseDetail, RunEvent, SlideEvidence, StudySession, Submission, WorkbenchMemory,
     Course,
     Document,
     LearnerState,
@@ -378,6 +378,54 @@ def build_router(context: ApiContext):
             db.flush()
             db.add(LearnerState(course_id=course.id, owner_id=principal))
             return {"id": course.id, "title": course.title}
+
+    @router.post("/api/courses/{course_id}/remove")
+    def remove_course(course_id: str, principal=Depends(owner)):
+        with factory.begin() as db:
+            course = owned(db, Course, course_id, principal)
+            lock_course(db, course_id)
+            if not context.settings.uses_sqlite:
+                raise HTTPException(409, "Course removal is not supported for this vector store.")
+            run_ids = list(db.scalars(select(Run.id).where(Run.course_id == course_id)))
+            session_ids = list(db.scalars(select(StudySession.id).where(StudySession.course_id == course_id)))
+            if any(run.snapshot.get("status") in ("queued", "running") for run in db.scalars(select(Run).where(Run.course_id == course_id))):
+                raise HTTPException(409, "Wait for course activity to finish before removing this course.")
+            if db.scalar(select(Job.id).where(Job.run_id.in_(run_ids), Job.status.in_(["queued", "running"])).limit(1)):
+                raise HTTPException(409, "Wait for course activity to finish before removing this course.")
+            from learnloop.persistence.database import now
+            if db.scalar(select(ModelBudget.scope_id).where(ModelBudget.scope_id.in_(run_ids + session_ids), ModelBudget.lease_until > now()).limit(1)):
+                raise HTTPException(409, "Wait for the current model request to finish before removing this course.")
+            doc_ids = select(Document.id).where(Document.course_id == course_id)
+            activity_ids = select(Activity.id).where(Activity.session_id.in_(session_ids))
+            submission_ids = select(Submission.id).where(Submission.activity_id.in_(activity_ids))
+            plan_ids = select(LearningPlan.id).where(LearningPlan.course_id == course_id)
+            for model, condition in [
+                (ResponseDetail, ResponseDetail.submission_id.in_(submission_ids)),
+                (Submission, Submission.activity_id.in_(activity_ids)),
+                (Activity, Activity.session_id.in_(session_ids)),
+                (PlanRevision, PlanRevision.plan_id.in_(plan_ids)),
+                (LearningPlan, LearningPlan.course_id == course_id),
+                (WorkbenchMemory, WorkbenchMemory.course_id == course_id),
+                (StudySession, StudySession.course_id == course_id),
+                (ChunkEmbedding, ChunkEmbedding.course_id == course_id),
+                (SlideEvidence, SlideEvidence.document_id.in_(doc_ids)),
+                (Chunk, Chunk.course_id == course_id),
+                (RunMaterial, RunMaterial.course_id == course_id),
+                (RunHierarchy, RunHierarchy.run_id.in_(run_ids)),
+                (RunEvent, RunEvent.run_id.in_(run_ids)),
+                (ExpertUsageCall, ExpertUsageCall.run_id.in_(run_ids)),
+                (Command, Command.run_id.in_(run_ids)),
+                (Job, Job.run_id.in_(run_ids)),
+                (ModelBudgetCall, ModelBudgetCall.scope_id.in_(run_ids + session_ids)),
+                (ModelBudget, ModelBudget.scope_id.in_(run_ids + session_ids)),
+                (CourseRelease, CourseRelease.course_id == course_id),
+                (Run, Run.course_id == course_id),
+                (Document, Document.course_id == course_id),
+                (LearnerState, LearnerState.course_id == course_id),
+            ]:
+                db.execute(delete(model).where(condition))
+            db.delete(course)
+            return {"status": "removed"}
 
     @router.post("/api/courses/{course_id}/rename")
     def rename_course(course_id: str, body: CourseRename, principal=Depends(owner)):
